@@ -185,6 +185,8 @@ sudo systemctl status aiops-web-console --no-pager
 | --- | --- | --- |
 | `web_addr` | HTTP 监听地址（生产建议仅绑定 loopback） | `127.0.0.1:18081` |
 | `web_admin_token` | 控制台管理令牌（也可用 `AIOPS_WEB_ADMIN_TOKEN` 覆盖；扩展/远程或非 loopback 监听必填） | `change-me` |
+| `console_path` | 可选隐藏入口路径（也可用 `AIOPS_CONSOLE_PATH` 覆盖）；配置后访问 `/` 返回 `404`，防止漏扫探测登录页 | `/ops-console-change-me` |
+| `allowed_cidrs` | 可选 Go 监听层来源 IP/CIDR 白名单（也可用 `AIOPS_ALLOWED_CIDRS` 覆盖） | `["127.0.0.1/32", "::1/128"]` |
 | `data_dir` | 任务记录、模板与审计日志存储目录 | `/var/lib/aiops-web-console` |
 | `jumpserver_base_url` | JumpServer HTTPS 根地址（禁止含路径/查询/userinfo） | `https://jumpserver.example.com` |
 | `browser_extension_enabled` | 启用 Chrome 扩展多用户登录模式（与 `remote_login_enabled` 互斥） | `true` |
@@ -267,6 +269,24 @@ node --test \
   web/task_controls.test.mjs \
   web/frontend_features.test.mjs
 ```
+
+---
+
+## 安全加固与防漏扫指南
+
+针对外网/内网漏洞扫描器探测登录地址、HTTP 头缺失、弱 TLS 套件与暴力破解，项目内置并推荐多层纵深防护：
+
+1. **隐藏登录入口路径（防漏扫发现登录页）**：
+   - 在 `config.json` 中配置非可预测的 `console_path`（如 `/ops-console-<随机串>`）或环境变量 `AIOPS_CONSOLE_PATH`；启用后根路径 `/` 及常见 `/login`、`/admin` 均返回 `404`，仅访问指定路径才返回控制台页面。
+   - Nginx 模板 [deploy/nginx.conf.example](deploy/nginx.conf.example) 默认配置 `default_server` 返回 `444`（直接断开直连 IP 或未知 `Host` 扫描），并默认对 `/` 返回 `404`、屏蔽 `/.git` 等隐藏路径、提供 `/robots.txt`（`Disallow: /`）。
+2. **网络层与反向代理访问控制**：
+   - 在 Nginx 中仅放行办公网 / 堡垒机 / VPN 网段（`allow <CIDR>; deny all;`），必要时叠加 `auth_basic` 二次门禁；Go 服务端仅监听 `127.0.0.1:18081` 并可配置 `allowed_cidrs` 作为纵深防御。
+   - 启用 `server_tokens off`、TLS 1.2/1.3 强加密套件、`ssl_session_tickets off` 与 `limit_req_zone` 接口限流。
+3. **HTTP 安全响应头与防爆破**：
+   - Go 服务端与 Nginx 均输出 `X-Frame-Options: DENY`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Permissions-Policy`、`Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy`、`X-Permitted-Cross-Domain-Policies: none`、`X-Robots-Tag: noindex, nofollow, noarchive`、`Strict-Transport-Security`（HTTPS）与 `Content-Security-Policy`。
+   - 拒绝 `TRACE`、`TRACK`、`OPTIONS`、`PATCH` 等非常规 HTTP 方法（返回 `405`）。
+   - `X-AIOPS-Token` 鉴权内置按源 IP 的失败计数限流（60 秒内连续失败 15 次返回 `429 Too Many Requests`）。
+   - 服务端使用显式 `http.Server` 超时与请求头大小限制（`ReadHeaderTimeout: 10s`、`IdleTimeout: 60s`、`MaxHeaderBytes: 64 KiB`），防范 Slowloris 慢速连接攻击。
 
 ---
 

@@ -6,6 +6,15 @@ location = /aiops {
 }
 
 location ^~ /aiops/ {
+    # Restrict access to trusted office / VPN CIDRs (replace with your real CIDRs).
+    allow 192.0.2.0/24;
+    deny all;
+
+    # Block disallowed HTTP methods (TRACE, TRACK, OPTIONS, etc.).
+    if ($request_method !~ ^(GET|HEAD|POST|PUT|DELETE)$) {
+        return 405;
+    }
+
     # Documentation-only address: replace it with the trusted AIOps backend.
     # The trailing slash strips the /aiops/ prefix before proxying.
     proxy_pass http://192.0.2.10:18081/;
@@ -32,5 +41,9 @@ location ^~ /aiops/ {
     proxy_no_cache 1;
     proxy_cache_bypass 1;
     add_header Cache-Control "no-store" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
     access_log off;
 }

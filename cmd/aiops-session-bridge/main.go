@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"aiops-web-console/internal/app"
 )
@@ -47,8 +48,17 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/start", b.start)
 	mux.HandleFunc("/sync", b.sync)
+	httpServer := &http.Server{
+		Addr:              listenAddr,
+		Handler:           b.cors(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	log.Printf("aiops-session-bridge listening on http://%s", listenAddr)
-	if err := http.ListenAndServe(listenAddr, b.cors(mux)); err != nil {
+	if err := httpServer.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -121,7 +131,10 @@ func (b *bridge) sync(w http.ResponseWriter, r *http.Request) {
 	uploadReq, _ := http.NewRequest(http.MethodPost, endpoint.String(), strings.NewReader(string(body)))
 	uploadReq.Header.Set("Authorization", "Bridge "+req.BridgeSecret)
 	uploadReq.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}}
+	client := &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}},
+	}
 	resp, err := client.Do(uploadReq)
 	if err != nil {
 		http.Error(w, "bridge upload failed", http.StatusBadGateway)

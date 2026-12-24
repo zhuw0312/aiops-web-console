@@ -1,6 +1,8 @@
 {
   "web_addr": "127.0.0.1:18081",
   "web_admin_token": "change-me",
+  "console_path": "/ops-console-change-me",
+  "allowed_cidrs": ["127.0.0.1/32", "::1/128"],
   "data_dir": "/var/lib/aiops-web-console",
   "ops_host": "192.0.2.10",
   "ops_ssh_port": 22,

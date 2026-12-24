@@ -102,6 +102,8 @@ type Server struct {
 	bridgeMu                  sync.Mutex
 	bridgeChallenges          map[string]*bridgeChallenge
 	bridgeSessions            map[string]*bridgeSession
+	authLimiter               *authRateLimiter
+	allowedNets               []*net.IPNet
 }
 
 type localLoginAssistant interface {
@@ -134,6 +136,10 @@ func NewServer(cfg Config) (*Server, error) {
 	webTerm, _ := NewWebTerminalExecutor(cfg, jumpserver)
 	login := NewJumpServerLoginAssistant(cfg, webTerm)
 	staticDir := resolveStaticDir(env("AIOPS_STATIC_DIR", "web"))
+	allowedNets, err := parseAllowedCIDRs(cfg.AllowedCIDRs)
+	if err != nil {
+		return nil, err
+	}
 	server := &Server{
 		cfg:                       cfg,
 		store:                     store,
@@ -149,6 +155,8 @@ func NewServer(cfg Config) (*Server, error) {
 		activeConsulRegistrations: make(map[string]string),
 		bridgeChallenges:          make(map[string]*bridgeChallenge),
 		bridgeSessions:            make(map[string]*bridgeSession),
+		authLimiter:               newAuthRateLimiter(),
+		allowedNets:               allowedNets,
 	}
 	if err := server.recoverBrowserTasks(); err != nil {
 		return nil, err
@@ -161,13 +169,14 @@ func NewServer(cfg Config) (*Server, error) {
 
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", s.handleRobots)
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/api/session", s.handleUserSession)
 	mux.HandleFunc("/api/remote-login/", s.handleRemoteLogin)
 	mux.HandleFunc("/api/jumpserver-login/bridge/sessions", s.handleBridgeChallenge)
 	mux.HandleFunc("/api/jumpserver-login/bridge/sessions/", s.handleBridgeUpload)
 	mux.Handle("/api/", s.dispatchBusiness())
-	return logRequests(s.withSecurityHeaders(s.requireAPIToken(mux)))
+	return logRequests(s.withAllowedCIDRs(s.withSecurityHeaders(rejectDisallowedMethods(s.requireAPIToken(mux)))))
 }
 
 func (s *Server) businessMux() *http.ServeMux {
@@ -218,11 +227,25 @@ func (s *Server) dispatchBusiness() http.Handler {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	entryPath := strings.TrimSpace(s.cfg.ConsolePath)
+	if entryPath == "" {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+	} else {
+		if r.URL.Path != entryPath && r.URL.Path != entryPath+"/" {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	http.ServeFile(w, r, filepath.Join(s.staticDir, "index.html"))
 }
 
@@ -452,7 +475,7 @@ func (s *Server) handleTemplate(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Source string `json:"source"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "restore body is invalid")
 			return
 		}
@@ -489,9 +512,21 @@ func (s *Server) requireAPIToken(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		clientIP := clientIPFromRemoteAddr(r.RemoteAddr)
+		if s.authLimiter != nil && !s.authLimiter.allow(clientIP) {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, http.StatusTooManyRequests, "too many authentication failures; retry later")
+			return
+		}
 		if !constantTimeTokenEqual(token, requestAPIToken(r)) {
+			if s.authLimiter != nil {
+				s.authLimiter.recordFailure(clientIP)
+			}
 			writeError(w, http.StatusUnauthorized, "api token is required")
 			return
+		}
+		if s.authLimiter != nil {
+			s.authLimiter.reset(clientIP)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -527,9 +562,23 @@ func isLoopbackRemoteAddr(remoteAddr string) bool {
 
 func (s *Server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; frame-ancestors 'none'")
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Permissions-Policy", "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("X-Permitted-Cross-Domain-Policies", "none")
+		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		if r.TLS != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+			h.Set("Pragma", "no-cache")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

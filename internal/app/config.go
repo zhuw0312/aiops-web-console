@@ -20,6 +20,8 @@ type Config struct {
 	RemoteTemplatesWritable      bool                `json:"remote_templates_writable"`
 	WebAddr                      string              `json:"web_addr"`
 	WebAdminToken                string              `json:"web_admin_token"`
+	ConsolePath                  string              `json:"console_path"`
+	AllowedCIDRs                 []string            `json:"allowed_cidrs"`
 	DataDir                      string              `json:"data_dir"`
 	OpsHost                      string              `json:"ops_host"`
 	OpsSSHPort                   int                 `json:"ops_ssh_port"`
@@ -93,6 +95,8 @@ func LoadConfigFile(path string) (Config, error) {
 	cfg := Config{
 		WebAddr:       env("AIOPS_WEB_ADDR", "0.0.0.0:18081"),
 		WebAdminToken: os.Getenv("AIOPS_WEB_ADMIN_TOKEN"),
+		ConsolePath:   os.Getenv("AIOPS_CONSOLE_PATH"),
+		AllowedCIDRs:  splitEnvCSV("AIOPS_ALLOWED_CIDRS"),
 		DataDir:       env("AIOPS_DATA_DIR", "data"),
 		OpsHost:       env("OPS_HOST", "192.0.2.20"),
 		OpsSSHPort:    envInt("OPS_SSH_PORT", 22),
@@ -128,6 +132,14 @@ func LoadConfigFile(path string) (Config, error) {
 		return cfg, err
 	}
 	overrideFromEnv(&cfg)
+	normalizedPath, err := normalizeConsolePath(cfg.ConsolePath)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.ConsolePath = normalizedPath
+	if _, err := parseAllowedCIDRs(cfg.AllowedCIDRs); err != nil {
+		return cfg, err
+	}
 	if cfg.RemoteLoginEnabled && cfg.BrowserExtensionEnabled {
 		return cfg, errors.New("choose either browser_extension_enabled or remote_login_enabled")
 	}
@@ -187,6 +199,12 @@ func isLoopbackHostname(host string) bool {
 func overrideFromEnv(cfg *Config) {
 	if value := os.Getenv("AIOPS_WEB_ADMIN_TOKEN"); value != "" {
 		cfg.WebAdminToken = value
+	}
+	if value := os.Getenv("AIOPS_CONSOLE_PATH"); value != "" {
+		cfg.ConsolePath = value
+	}
+	if values := splitEnvCSV("AIOPS_ALLOWED_CIDRS"); len(values) > 0 {
+		cfg.AllowedCIDRs = values
 	}
 	if value := os.Getenv("JUMPSERVER_WEB_USER"); value != "" {
 		cfg.JumpServerWebUser = value

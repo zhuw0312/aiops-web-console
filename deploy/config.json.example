@@ -1,0 +1,14 @@
+{
+  "web_addr": "127.0.0.1:18081",
+  "web_admin_token": "change-me",
+  "data_dir": "/var/lib/aiops-web-console",
+  "ops_host": "192.0.2.10",
+  "ops_ssh_port": 22,
+  "ops_ssh_user": "root",
+  "ops_deploy_dir": "/opt/ops-deploy",
+  "target_ssh_port": 22,
+  "target_ssh_user": "root",
+  "jumpserver_base_url": "https://jumpserver.example.com",
+  "browser_extension_enabled": true,
+  "remote_login_enabled": false
+}

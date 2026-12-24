@@ -1,0 +1,23 @@
+[Unit]
+Description=AIOps Web Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aiops
+Group=aiops
+WorkingDirectory=/opt/aiops-web-console
+EnvironmentFile=/etc/aiops-web-console/aiops-web-console.env
+ExecStart=/opt/aiops-web-console/aiops-web-console -config /etc/aiops-web-console/config.json
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/aiops-web-console
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

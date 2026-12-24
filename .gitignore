@@ -1,0 +1,9 @@
+# Compiled binaries & manual backups
+/aiops-web-console
+/aiops-session-bridge
+*.bak-*
+*.new
+/dist/
+/data/
+/bridge-data/
+config.local.json

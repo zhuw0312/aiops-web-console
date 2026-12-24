@@ -1,0 +1,36 @@
+# Install these locations inside the existing JumpServer HTTPS server block.
+# Keep JumpServer's existing root, /api/, and /koko/ locations unchanged.
+
+location = /aiops {
+    return 308 /aiops/;
+}
+
+location ^~ /aiops/ {
+    # Documentation-only address: replace it with the trusted AIOps backend.
+    # The trailing slash strips the /aiops/ prefix before proxying.
+    proxy_pass http://192.0.2.10:18081/;
+    proxy_http_version 1.1;
+
+    client_max_body_size 2m;
+    proxy_connect_timeout 10s;
+    proxy_send_timeout 300s;
+    proxy_read_timeout 300s;
+
+    # Do not leak the JumpServer browser session or bearer credentials to AIOps.
+    proxy_set_header Cookie "";
+    proxy_set_header Authorization "";
+    # The frontend authenticates the AIOps API with this header.
+    proxy_set_header X-AIOPS-Token $http_x_aiops_token;
+
+    proxy_set_header Host $proxy_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # Origin is deliberately not rewritten; the backend verifies JumpServer origin.
+
+    proxy_buffering off;
+    proxy_no_cache 1;
+    proxy_cache_bypass 1;
+    add_header Cache-Control "no-store" always;
+    access_log off;
+}

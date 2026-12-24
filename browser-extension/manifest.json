@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "AIOps JumpServer 登录同步",
+  "version": "1.0.10",
+  "description": "将当前 Chrome 的 JumpServer 登录态同步到指定 AIOps 控制台。",
+  "permissions": ["cookies"],
+  "host_permissions": [
+    "https://console.example.com/*",
+    "http://jumpserver.example.com/*",
+    "https://example.com/*",
+    "https://jumpserver.example.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [{
+    "matches": ["https://console.example.com/*"],
+    "js": ["content.js"],
+    "run_at": "document_start",
+    "all_frames": false
+  }]
+}
